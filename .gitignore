@@ -1,3 +1,6 @@
+data/xz/build/
+data/tdlib_db/
+data/user/
 data/
 __pycache__
 .venv

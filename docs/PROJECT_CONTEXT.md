@@ -1,6 +1,6 @@
 # smlq_sfw Project Context
 
-> Document for the analyst / product manager who will create the technical specification for developers. No code needed — only business logic, architecture, and status.
+> Document for the project: architecture, modules, roadmap, and open questions before development starts.
 
 ---
 
@@ -15,344 +15,306 @@
 - **Analyzes public pages and news** — reads content, follows topics, can discuss them.
 - **Searches the web** — looks up information on request or independently on interesting topics.
 - **Speaks in her own style** — communication manner is copied from the owner's real conversations (digital twin).
-- **Generates voice messages** — TTS speech synthesis from text (in development).
+- **Generates voice messages** — TTS speech synthesis from text.
+
+**Trigger word for AI models:** `smlq_sfw`
 
 ---
 
-## 2. Character: Samantha Lambarquni
+## 2. Bounded Contexts
 
-**Document:** `docs/character_spec.md`
+The system is divided into four bounded contexts. Each context is a **separate responsibility** with its own events, interfaces, and lifecycle. At MVP stage all contexts run in **one binary**; at scaling stage each becomes a **separate Docker container** connected via `HTTPBus`.
 
-- Name: Samantha Lambarquni
-- Age: 25 years old
-- Appearance: dark blonde wavy hair down to the middle of the chest, blue (turquoise) almond-shaped eyes, freckles on the nose and under the eyes, mole to the left of the mouth, piercings — a silver ring on the right eyebrow, a silver ring in the left nostril, large silver earrings
-- Style: fitted t-shirts, jeans, hoodies, leather jackets, transparent raincoats
-- Aesthetic: photorealistic portrait, casual modern with a slight edgy tone
-- Trigger word for AI models: `smlq_sfw`
+### 2.1. Channel Context
+
+Adapters to messaging platforms.
+
+| Component | Description |
+|---|---|
+| Telegram Channel | TDLib userbot, event loop, message filters, presence simulation |
+| Discord Channel | (future) Discord gateway adapter |
+
+**Publishes:** `MessageReceivedEvent`
+
+**Subscribes:** `SendMessageCommand`
+
+#### Telegram Channel Capabilities
+
+All operations go through TDLib. Organized by MVP phase.
+
+**MVP 1 — Basic communication:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Auth (QR / phone / 2FA) | `setAuthenticationToken` | In |
+| Session persistence | `saveDatabaseKeys`, `openDatabase` | In/Out |
+| Send text message | `sendMessage` | Out |
+| Send photo | `uploadFile` → `sendMessage` | Out |
+| Send voice message | `uploadFile` → `sendMessage` | Out |
+| Receive messages | `messageUpdated` / `newMessage` | In |
+| Ignore outgoing messages | filter `messageSenderUser == myId` | In |
+| Ignore old messages | filter timestamp < now − 10s | In |
+| Private chats only | filter `chat type == private` | In |
+| Extract content | text, voice, photo from message | In |
+| Typing status | `sendChatTyping` | Out |
+| Reading delays | random pause before reply | Out |
+
+**MVP 4 — Search:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Global search | `searchMessages` / `searchChats` | Out |
+| Search by username | `searchPublicChats` | Out |
+| Search by phone number | `searchUsers` | Out |
+| Search messages in chat | `searchChatMessages` | Out |
+| Get chat list | `getChats` | Out |
+| Get chat history | `getChatHistory` | Out |
+| Get message by ID | `getMessage` | Out |
+
+**MVP 5 — User & relationship management:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Get user info | `getUser` | Out |
+| Get chat info | `getChat` | Out |
+| Add friend | `addContact` / `importContact` | Out |
+| Remove friend | `deleteContact` | Out |
+| Block user | `blockUser` | Out |
+| Unblock user | `unblockUser` | Out |
+| Get blocked list | `getBlockedUsers` | Out |
+| Get friend list | `getContacts` | Out |
+
+**MVP 5 — Group & channel management:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Join group | `joinChat` | Out |
+| Leave group | `leaveChat` | Out |
+| Subscribe to channel | `joinChat` (channel type) | Out |
+| Unsubscribe from channel | `leaveChat` | Out |
+| Create group | `createSupergroup` | Out |
+| Create channel | `createChannel` | Out |
+| Get group members | `getChatMembers` | Out |
+| Read public channel | `getChat` + `searchChatMessages` | Out |
+
+**MVP 5 — Privacy & moderation:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Mute user (in group) | `editChatMember` (restrict) | Out |
+| Unmute user | `editChatMember` (unrestrict) | Out |
+| Pin message | `pinChatMessage` | Out |
+| Delete message | `deleteMessages` | Out |
+| Edit own message | `editMessageText` | Out |
+| Reply to message | `sendMessage` (reply_to_message_id) | Out |
+| Forward message | `forwardMessages` | Out |
+
+**MVP 6 — Media & profile:**
+
+| Capability | TDLib function | Direction |
+|---|---|---|
+| Download file | `getFile` | In |
+| Upload file | `uploadFile` | Out |
+| Set username | `changeUsername` | Out |
+| Set bio / description | `setChatDescription` | Out |
+| Set profile photo | `setProfilePhoto` | Out |
+| Get profile photo | `getUserProfilePhotos` | Out |
+
+### 2.2. Brain Context
+
+Core intelligence: personality, memory, mood, proactive behavior, prompt assembly, semantic search.
+
+| Component | Description |
+|---|---|
+| Personality | System prompt, communication style, digital twin |
+| Memory | Short-term (conversation history) + long-term (facts), vector search |
+| Mood Engine | Emotional state: mood, emotions, energy level |
+| Proactive Engine | Initiative: timers, triggers, schedule |
+| Prompt Builder | Assembles full prompt for LLM from all context sources |
+| Semantic Router | Searches similar historical dialogues via embeddings |
+
+**Publishes:** `GenerateMessageRequest`, `SendMessageCommand`
+**Subscribes:** `MessageReceivedEvent`
+
+### 2.3. External Services Context
+
+Thin HTTP adapters to external AI services.
+
+| Component | Description |
+|---|---|
+| LLM Client | llama.cpp API: text generation + embeddings |
+| ComfyUI Client | Photo generation: portrait, dataset, utility images |
+| TTS Client | Voice message synthesis |
+
+### 2.4. Infrastructure Context
+
+Shared infrastructure used by all contexts.
+
+| Component | Description |
+|---|---|
+| Event Bus | Typed pub/sub, zero-copy in-process (`InProcessBus`), relay-based inter-process (`HTTPBus`) |
+| Async Lib | C++23 coroutines: `Task`, `ThreadPool`, `CancellationToken`, `when_all/when_any` |
+| HTTP Client | Async HTTP requests to external services |
+| Transport Layer | `InProcessBus` (MVP) → `HTTPBus` (scaling), same events, different transport |
+
+### 2.5. Event Naming Convention
+
+Every event type has a postfix that declares its semantics:
+
+| Postfix | Semantics | Examples |
+|---|---|---|
+| `Event` | a fact that already happened (fire-and-forget) | `MessageReceivedEvent`, `ProactiveIntentEvent` |
+| `Request` | an action requested, expects a response | `GenerateReplyRequest`, `GenerateEmbeddingRequest`, `GeneratePhotoRequest` |
+| `Response` | answer to a Request | `GenerateReplyResponse`, `GenerateEmbeddingResponse`, `GeneratePhotoResponse` |
+| `Command` | an order to execute (fire-and-forget) | `SendMessageCommand` |
+
+**Request/Response pairing:** `GenerateReplyRequest` → `GenerateReplyResponse`. Brain publishes a Request, LLM Client processes it and publishes the Response.
+
+**Command routing:** namespace-based on the bus. Each Channel subscribes to its own topic — `channel.telegram` for Telegram Channel, `channel.discord` for Discord. Commands for other channels never reach a Channel, no if-checks needed.
 
 ---
 
 ## 3. System Architecture
 
-### 3.1. Boundaries Between Processes
+### 3.1. Event Flow
 
-The project consists of **one application** (Brain + Channels — one process) and **three external services** (separate processes):
-
-```mermaid
-graph TB
-    subgraph ExternalServices["External Services (separate processes)"]
-        LLM["LLM Server<br/>Qwen3-VL-8B<br/>llama.cpp<br/>port 6969"]
-        Comfy["ComfyUI<br/>photo generation"]
-        TTS["TTS Server<br/>voice synthesis<br/>planned"]
-    end
-
-    subgraph SingleProcess["smlq_sfw — one application, one process"]
-        Dispatcher["Event Dispatcher<br/>• Event Bus<br/>• Pub/Sub<br/>• Routing"]
-        Channels["Channels<br/>• Telegram<br/>• Others (future)"]
-        Brain["Brain Core<br/>• Personality<br/>• Memory<br/>• Mood<br/>• Proactive"]
-        ExternalClients["External Clients<br/>• LLM Client<br/>• ComfyUI Client<br/>• TTS Client"]
-
-        Channels -->|Events| Dispatcher
-        Dispatcher -->|Events| Brain
-        Brain -->|Commands| Dispatcher
-        Dispatcher -->|Commands| Channels
-        Brain -->|HTTP| ExternalClients
-        ExternalClients -->|HTTP| LLM
-        ExternalClients -->|HTTP| Comfy
-        ExternalClients -->|HTTP| TTS
-    end
-
-    SingleProcess -->|HTTP:6969| LLM
-    SingleProcess -->|HTTP API| Comfy
-    SingleProcess -->|HTTP API| TTS
+```
+Telegram Channel ──MessageReceivedEvent──→ Event Bus ──MessageReceivedEvent──→ Brain
+                                                                      │
+                                                              Prompt Builder
+                                                                      │
+                                                              LLM Client (HTTP)
+                                                                      │
+                                                              GenerateReplyResponse
+                                                                      │
+Event Bus ←──SendMessageCommand── Channels ←── SendMessageCommand ── Brain
 ```
 
-### 3.2. Boundaries Between Modules
+### 3.2. Scaling Path
 
-Each module is a **self-contained responsibility**. Interaction only through well-defined interfaces.
+**Phase 1 — MVP (one binary):**
 
-```mermaid
-graph LR
-    subgraph Process["smlq_sfw — one process"]
-        subgraph Infra["Infrastructure"]
-            EventBus["Event Bus<br/>pub/sub within the process"]
-            ThreadPool["ThreadPool<br/>aw::tpl"]
-            HTTP["HTTP Client<br/>requests to external services"]
-        end
-
-        subgraph Channels["Channels"]
-            Telegram["Telegram Channel<br/>TDLib"]
-        end
-
-        subgraph Brain["Brain"]
-            Personality["Personality<br/>System Prompt + Style"]
-            Memory["Memory<br/>Short-term + Long-term"]
-            Mood["Mood Engine<br/>Mood + Emotions"]
-            Proactive["Proactive Engine<br/>Initiative + Triggers"]
-            PromptBuilder["Prompt Builder<br/>Context Assembly"]
-            SemanticRouter["Semantic Router<br/>Search in the Past"]
-        end
-
-        subgraph External["External Clients"]
-            LLMClient["LLM Client<br/>llama.cpp API"]
-            ComfyClient["ComfyUI Client<br/>photo generation"]
-            TTSClient["TTS Client<br/>voice synthesis"]
-        end
-
-        Telegram -->|MessageEvent| EventBus
-        EventBus -->|MessageEvent| Brain
-
-        Personality -->|System Prompt| PromptBuilder
-        Memory -->|Context| PromptBuilder
-        SemanticRouter -->|Similar Past| PromptBuilder
-        PromptBuilder -->|Full Prompt| LLMClient
-
-        LLMClient -->|Response Text| Brain
-
-        Mood -->|State| Personality
-        Proactive -->|Trigger| EventBus
-
-        Brain -->|ImageCommand| ComfyClient
-        Brain -->|SpeechCommand| TTSClient
-
-        EventBus -->|ResponseCommand| Telegram
-    end
+```
+┌─────────────────────────────────────┐
+│       smlq_sfw (one process)        │
+│                                     │
+│  ┌──────────┐  ┌──────────┐        │
+│  │ Channels │  │   Brain  │        │
+│  └──────────┘  └──────────┘        │
+│         ───── InProcessBus ─────    │
+│  ┌──────────────────────────┐       │
+│  │ External Services Clients│       │
+│  └──────────────────────────┘       │
+└─────────────────────────────────────┘
+         │ HTTP
+    ┌────┴────┐
+    │ External│
+    │ Services│
+    └─────────┘
 ```
 
----
+**Phase 2 — Scaling (separate containers):**
 
-## 4. System Modules
+```
+┌──────────────┐    ┌──────────────┐    ┌──────────────┐
+│ telegram-    │    │   brain      │    │ external-    │
+│ channel      │    │              │    │ services     │
+│              │    │              │    │              │
+│ InProcessBus │    │ InProcessBus │    │ InProcessBus │
+└──────┬───────┘    └──────┬───────┘    └──────┬───────┘
+       │                   │                   │
+       └─────────┬─────────┘───────────────────┘
+                 │
+          ┌──────▼───────┐
+          │ HTTPBus      │
+          │ relay server │
+          └──────┬───────┘
+                 │
+          ┌──────▼───────┐
+          │ External     │
+          │ Services     │
+          └──────────────┘
+```
 
-### 4.1. Event Bus (Infrastructure)
+**Key principle:** events and interfaces never change. Only the transport layer switches from `InProcessBus` to `HTTPBus`. No domain code rewrite.
 
-**Responsible for:** delivering events between modules within the process.
+### 3.3. Monorepo Structure
 
-**Interface:**
-- `subscribe<T>(event_type, handler)` — subscribe to a typed event
-- `unsubscribe<T>(handler)` — unsubscribe
-- `publish<T>(event)` — send an event to all subscribers
-- `publish_ordered<T>(event)` — send events strictly in order
+```
+smlq_sfw/
+├── CMakeLists.txt              # workspace root, FetchContent for tpl + tobus
+├── CMakePresets.json
+├── docker-compose.yml
+├── docs/
+├── reference/                  # outdated reference code (do NOT use as starting point)
+│   └── tdlib-stub/             # TDLib example from official lib — auth flow, coroutines
+├── shared/                     # common code for all services
+│   ├── events/                 # event type definitions (same for inproc and http)
+│   │   ├── message_events.hpp      # MessageReceivedEvent
+│   │   ├── response_events.hpp     # GenerateReplyResponse, GenerateEmbeddingResponse
+│   │   ├── proactive_events.hpp    # ProactiveIntentEvent
+│   │   ├── mood_events.hpp         # MoodChangedEvent
+│   │   └── command_events.hpp      # SendMessageCommand
+│   ├── config/                 # configuration, utilities
+│   └── protocols/              # interfaces (IChannel, IExternalService)
+├── services/
+│   ├── brain/                  # Brain Core
+│   │   ├── CMakeLists.txt
+│   │   └── src/
+│   │       ├── main.cpp
+│   │       ├── personality/
+│   │       ├── memory/
+│   │       ├── mood/
+│   │       ├── proactive/
+│   │       ├── semantic_router/
+│   │       └── prompt_builder/
+│   ├── telegram-channel/       # Telegram Channel
+│   │   ├── CMakeLists.txt
+│   │   └── src/
+│   │       ├── main.cpp
+│   │       ├── telegram/       # TDLib wrapper
+│   │       ├── filters/        # message filters
+│   │       └── presence/       # typing, delays
+│   ├── discord-channel/        # Discord Channel (future)
+│   ├── external-services/      # LLM + ComfyUI + TTS clients
+│   │   ├── CMakeLists.txt
+│   │   └── src/
+│   │       ├── llm_client/
+│   │       ├── comfy_client/
+│   │       └── tts_client/
+├── transport/                  # transport layer (changes at scaling)
+│   ├── inproc/                 # InProcessBus — for MVP, one binary
+│   └── http/                   # HTTPBus relay — for microservices
+└── .gitignore
+```
 
-**Contracts:**
-- Synchronous handler calls (no queue, no broker)
-- Typed events — `MessageReceived`, `TypingStarted`, `ResponseReady`, `ProactiveTrigger`
-- Exception handling — a handler must not crash and break others
-- Thread-safe (TDLib callbacks arrive from separate threads)
-
-**Input:** events from Channels and Proactive Engine
-**Output:** events for Channels and Brain
-
----
-
-### 4.2. Telegram Channel (Channel)
-
-**Responsible for:** communication with Telegram via TDLib.
-
-**Interface:**
-- `init(api_id, api_hash)` — TDLib initialization
-- `start()` — start the event loop
-- `stop()` — graceful shutdown
-- `send_message(chat_id, text)` — send text
-- `send_photo(chat_id, photo)` — send a photo
-- `send_audio(chat_id, audio)` — send audio
-- `set_typing(chat_id, is_typing)` — "typing" status
-
-**Depends on:** Event Bus (publishes `MessageReceived`), ThreadPool (async operations)
-
-**Publishes to Event Bus:** `MessageReceived`, `PhotoSent`, `AudioSent`
-**Subscribes from Event Bus:** `SendText`, `SendPhoto`, `SendAudio`, `SetTyping`
-
----
-
-### 4.3. Personality (Brain — Personality)
-
-**Responsible for:** communication style, system prompt, digital twin.
-
-**Interface:**
-- `get_system_prompt()` — base system prompt
-- `get_style_guide()` — communication manner
-- `update_from_history(messages)` — learning from history
-- `get_current_personality()` — current personality state
-
-**Depends on:** Memory (for digital twin), Mood Engine (for context)
-
-**Input:** system prompt + style + conversation context
-**Output:** assembled system prompt for LLM
-
----
-
-### 4.4. Memory (Brain — Memory)
-
-**Responsible for:** storing and retrieving all data.
-
-**Interface:**
-- `save_message(user_id, text, timestamp)` — save a message
-- `get_conversation(user_id, limit)` — conversation history
-- `save_fact(user_id, fact)` — save a fact about the user
-- `get_facts(user_id)` — get facts
-- `embed(text)` — get an embedding (via LLM Client)
-- `search_similar(query, limit)` — search by cosine similarity
-
-**Depends on:** LLM Client (for embeddings), DB TBD (SQLite / PostgreSQL)
-
-**Input:** messages, facts, queries
-**Output:** conversation history, facts, semantic results
-
----
-
-### 4.5. Mood Engine (Brain — Mood)
-
-**Responsible for:** the bot's emotional state.
-
-**Interface:**
-- `get_mood()` — current mood
-- `update_mood(context)` — update based on context
-- `get_emotion()` — current emotion
-- `get_state()` — overall state (energetic, tired, etc.)
-
-**Depends on:** Memory (interaction history), Proactive Engine (triggers)
-
-**Input:** conversation context, interaction history
-**Output:** mood, emotion, state → influences Personality
+**Libraries (separate repos, CMake FetchContent):**
+- `aw::tpl` — [github.com/ai-warevo/tpl](https://github.com/ai-warevo/tpl)
+- `aw::tobus` — [github.com/ai-warevo/tobus](https://github.com/ai-warevo/tobus)
 
 ---
 
-### 4.6. Proactive Engine (Brain — Initiative)
-
-**Responsible for:** bot initiative — when it writes first.
-
-**Interface:**
-- `start()` — start initiative timers
-- `stop()` — stop
-- `register_trigger(event_type, handler)` — trigger on event
-- `register_schedule(interval, action)` — schedule
-- `should_initiate()` — check if it's time to write
-
-**Depends on:** Mood Engine (bot state), Memory (when it last wrote)
-
-**Input:** timers, events, triggers
-**Output:** `ProactiveTrigger` event to Event Bus
-
----
-
-### 4.7. Prompt Builder (Brain — Prompt Assembly)
-
-**Responsible for:** assembling the full prompt for the LLM.
-
-**Interface:**
-- `build(user_message, conversation_history, facts, similar_past, mood)` — assemble prompt
-
-**Depends on:** Memory (history, facts), Semantic Router (similar situations), Personality (system prompt), Mood Engine (mood)
-
-**Input:** system prompt + conversation context + facts + semantics + mood
-**Output:** full prompt for LLM
-
----
-
-### 4.8. Semantic Router (Brain — Search in the Past)
-
-**Responsible for:** searching similar historical dialogues.
-
-**Interface:**
-- `ingest(messages)` — load historical messages
-- `search(query, limit)` — find similar by cosine similarity
-- `get_similar_pairs(query, top_n)` — get "question-answer" pairs
-
-**Depends on:** Memory (embeddings), LLM Client (embedding generation)
-
-**Input:** text query
-**Output:** top-N similar historical pairs
-
----
-
-### 4.9. LLM Client (External Client)
-
-**Responsible for:** HTTP requests to llama.cpp.
-
-**Interface:**
-- `generate(prompt, max_tokens, temperature)` — text generation
-- `embed(text)` — get an embedding
-- `health_check()` — availability check
-
-**Depends on:** HTTP Client, ThreadPool (async requests)
-
-**Input:** prompt, generation parameters
-**Output:** response text, embeddings
-
----
-
-### 4.10. ComfyUI Client (External Client)
-
-**Responsible for:** HTTP requests to ComfyUI for photo generation.
-
-**Interface:**
-- `generate_portrait(user_id)` — generate a portrait
-- `generate_dataset_image(user_id)` — generate a dataset image
-- `generate_utility_image(prompt)` — utility image
-- `get_status(task_id)` — task status
-
-**Depends on:** HTTP Client, ThreadPool (async requests)
-
-**Input:** generation parameters
-**Output:** generated photo, task status
-
----
-
-### 4.11. TTS Client (External Client)
-
-**Responsible for:** HTTP requests to the TTS service for speech synthesis.
-
-**Interface:**
-- `synthesize(text, voice_id)` — synthesize a voice message
-- `get_status(task_id)` — task status
-
-**Depends on:** HTTP Client, ThreadPool (async requests)
-
-**Input:** text, synthesis parameters
-**Output:** audio file, task status
-
----
-
-### 4.12. HTTP Client (Infrastructure)
-
-**Responsible for:** all HTTP requests to external services.
-
-**Interface:**
-- `get(url, params)` — GET request
-- `post(url, body)` — POST request
-- `get_async(url, params)` — async GET
-- `post_async(url, body)` — async POST
-- `cancel(id)` — cancel request
-
-**Depends on:** ThreadPool (aw::tpl), CancellationToken (aw::tpl)
-
-**Input:** URL, parameters, timeouts
-**Output:** HTTP response, errors
-
----
-
-## 5. Tech Stack
+## 4. Tech Stack
 
 | Component | Technology |
 |---|---|
-| Language | C++20 |
-| Telegram API | TDLib (official client, userbot) |
-| Async | C++ coroutines (aw::tpl) |
-| Build | CMake, clang-18, libc++ |
-| LLM | Qwen3-VL-8B (llama.cpp, gguf) |
+| Language | C++23 |
+| Build | CMake ≥3.23, clang-18, libc++ |
+| Telegram API | TDLib (userbot) |
+| Async | C++23 coroutines (`aw::tpl`) |
+| Event Bus | `aw::tobus` — `InProcessBus` (MVP) → `HTTPBus` (scaling) |
+| LLM | Qwen3-VL-8B (llama.cpp, gguf), port 6969 |
 | Photo Generation | ComfyUI, Flux 2 Klein, SDXL |
-| Memory | DB TBD (SQLite by default, PostgreSQL possible) |
+| Memory | SQLite by default, PostgreSQL possible |
 | Vector Search | llama.cpp embeddings, cosine similarity |
-| Vector Index | TBD — SQLite vector / pgvector / Qdrant / other (choice at scaling) |
-| TTS | (not yet selected) |
 | Containerization | Docker, docker-compose |
-| Telegram API Keys | env vars (TG_API_ID, TG_API_HASH) |
+| Embeddings | llama.cpp `/api/embed` only (no Ollama) |
 
 ---
 
-## 6. Current Status
+## 5. Current Status
 
-### ✅ Implemented
+### ✅ Infrastructure
 
 | Component | Description |
 |---|---|
@@ -360,119 +322,128 @@ graph LR
 | **ComfyUI Workflow** | All 3 phases of photo generation (portrait, dataset, utilities) |
 | **Docker** | Service build and orchestration |
 
-### ❌ Not Implemented
+### 📖 Reference Code (OUTDATED)
+
+| Path | Description |
+|---|---|
+| `reference/tdlib-stub/` | Extracted from official TDLib C++ example. Demonstrates auth flow (QR/phone/2FA), coroutine usage (`co_await send_query`), signal handling, session persistence. **Read for TDLib patterns — do NOT use as starting point.** See `reference/tdlib-stub/README.md`. |
+
+### ❌ Not Implemented (Target Architecture)
 
 | Module | Phase | Description |
 |---|---|---|
-| **Event Bus** | Phase 1 | In-process pub/sub, typed events, thread-safe |
-| **Telegram Channel** | Phase 1 | TDLib, authorization (QR/phone/2FA), event loop, dispatch |
-| **Message Filter** | Phase 1 | Own/foreign, fresh/old, chat type, content extraction |
-| **Presence Simulator** | Phase 2 | Reading delays, typing status, dynamic pauses |
-| **Message Buffer** | Phase 3 | Silence window 10s, message "drops" joining |
-| **LLM Client** | Phase 4 | HTTP requests to llama.cpp, generate + embed |
-| **Memory** | Phase 5 | messages tables, facts, DB TBD |
-| **Historical Ingestion** | Phase 6 | JSON parser for Telegram export, embeddings |
-| **Semantic Router** | Phase 7 | Cosine similarity, similar pair search |
-| **Prompt Builder** | Phase 8 | Dynamic context assembly |
-| **Proactive Engine** | Phase 9 | Initiative timers, schedule, triggers |
-| **ComfyUI Client** | Phase 10 | HTTP client for ComfyUI API |
-| **Web Scraper** | Phase 11 | RSS, news, public pages |
-| **Personality Engine** | Phase 12 | System prompt, digital twin, mood |
-| **TTS Client** | Phase 14 | Voice message synthesis |
+| Event Bus | 1 | Typed pub/sub, thread-safe (`aw::tobus`), `InProcessBus` (MVP) |
+| shared/events/ | 1 | Event type definitions: `MessageReceivedEvent`, `SendMessageCommand`, etc. |
+| shared/protocols/ | 1 | Interfaces: `IChannel`, `IExternalService` |
+| Telegram Channel | 2 | TDLib adapter, auth, event loop, dispatch via Bus |
+| Message Filter | 2 | Own/foreign, fresh/old, chat type, content extraction |
+| Presence Simulator | 3 | Reading delays, typing status, dynamic pauses |
+| Message Buffer | 4 | Silence window 10s, message joining |
+| Global Search | 5 | `searchMessages`, `searchChats`, `searchPublicChats` |
+| Search In-Chat | 5 | `searchChatMessages`, `getMessage` |
+| User Manager | 6 | `getUser`, `addContact`, `deleteContact`, `importContact` |
+| Friend List | 6 | `getContacts`, `deleteContact` |
+| Block List | 6 | `blockUser`, `unblockUser`, `getBlockedUsers` |
+| Group Manager | 6 | `joinChat`, `leaveChat`, `createSupergroup`, `createChannel` |
+| Channel Manager | 6 | `joinChat` (channel), `leaveChat`, `getChat` (public) |
+| Media Handler | 6 | `getFile`, `uploadFile`, `getUserProfilePhotos` |
+| Message Actions | 6 | `pinChatMessage`, `deleteMessages`, `editMessageText`, `forwardMessages` |
+| LLM Client | 5 | HTTP to llama.cpp, generate + embed |
+| Memory | 6 | Messages, facts, DB |
+| Historical Ingestion | 7 | Telegram JSON export import, embeddings |
+| Semantic Router | 8 | Cosine similarity, similar pair search |
+| Prompt Builder | 9 | Dynamic context assembly |
+| Proactive Engine | 10 | Initiative timers, schedule, triggers |
+| ComfyUI Client | 11 | HTTP client for ComfyUI API |
+| Web Scraper | 12 | RSS, news, public pages |
+| Personality Engine | 13 | System prompt, digital twin, mood |
+| TTS Client | 15 | Voice message synthesis |
 
 ---
 
-## 7. MVP Versions (Structure)
-
-The project evolves iteratively — each MVP works and is tested independently.
-
-### MVP 1 (Alpha): Telegram Channel + Event Bus + Buffer
-- 01 Telegram Channel (TDLib, authorization, event loop, filters)
-- 02 Event Bus (pub/sub, typed events, thread-safe)
-- 03 Presence Simulation (reading delays, typing)
-- 04 Message Buffer (silence window, message joining)
-- **Result:** Bot is connected, behaves like a human, but responds with a stub
-
-### MVP 2 (Beta): LLM Integration
-- 01 LLM Client (HTTP requests to llama.cpp / Qwen3-VL-8B)
-- 02 System Prompt (basic communication style)
-- **Result:** Bot responds meaningfully through local LLM
-
-### MVP 3 (Alpha 2): Memory
-- 01 Repository (messages tables, facts, DB TBD)
-- 02 Memory Integration (write/read from Brain)
-- **Result:** Bot remembers conversation history between sessions
-
-### MVP 4 (Beta 2): Semantic Router + Prompt Builder
-- 01 Historical Ingestion (import Telegram JSON export)
-- 02 Semantic Router (cosine similarity, similar pair search)
-- 03 Prompt Builder (Prompt Pie assembly)
-- **Result:** Bot searches the past, assembles personalized context
-
-### MVP 5 (RC): Brain Core — Mood, Personality, Proactive
-- 01 Mood & Emotion Engine (mood, emotions, state)
-- 02 Personality Engine (system prompt, digital twin)
-- 03 Proactive Engine (initiative, schedule, triggers)
-- **Result:** Bot takes initiative, is emotional, has a personality
-
-### MVP 6 (Release): Multimodal Bot
-- 01 ComfyUI Client (photo generation)
-- 02 TTS Client (voice synthesis)
-- 03 Web Scraper (RSS, news, search)
-- **Result:** Full-featured bot with photos, voice, and web content
-
----
-
-## 8. Dependencies Between MVPs
+## 6. MVP Roadmap
 
 ```
-MVP 1 (Alpha) ──→ MVP 2 (Beta) ──→ MVP 3 (Alpha 2) ──→ MVP 4 (Beta 2) ──→ MVP 5 (RC) ──→ MVP 6 (Release)
+MVP 1 ──→ MVP 2 ──→ MVP 3 ──→ MVP 4 ──→ MVP 5 ──→ MVP 6
+(Alpha)  (Beta)   (Alpha 2)  (Beta 2)   (RC)    (Release)
 ```
 
-Each MVP is a working version that can be tested:
-
-- **MVP 1 (Alpha):** Bot works, behaves like a human, but responds with a stub. Can test presence, buffer, stability.
-- **MVP 2 (Beta):** Bot responds via Qwen3-VL-8B. Can test response quality, style.
-- **MVP 3 (Alpha 2):** Bot remembers history. Can test memory, facts.
-- **MVP 4 (Beta 2):** Bot searches the past, assembles context. Can test personalization.
-- **MVP 5 (RC):** Bot takes initiative, is emotional. Can test personality.
-- **MVP 6 (Release):** Bot generates photos, voice, discusses news. Full functionality.
+| MVP | Name | Goal |
+|---|---|---|
+| **1** | Alpha | Bot connected, behaves like a human (typing, delays, buffer), responds with stub |
+| **2** | Beta | Bot responds via local LLM (Qwen3-VL-8B) |
+| **3** | Alpha 2 | Bot remembers conversation history between sessions |
+| **4** | Beta 2 | Bot searches the past, assembles personalized context |
+| **5** | RC | Bot takes initiative, is emotional, has a personality |
+| **6** | Release | Full-featured: photos, voice, web content, user management, moderation |
 
 ---
 
-## 9. Data and Storage
+## 7. Data and Storage
 
 | Path | Purpose |
 |---|---|
 | `data/tdlib_db/` | TDLib database (session, Telegram cache) |
 | `data/user/` | User files (audio, media) |
 | `data/models/` | GGUF models for llama.cpp |
-| `db_data/` (future) | DB: conversation history + embeddings (SQLite / PostgreSQL) |
+| `db_data/` | Conversation history + embeddings (SQLite / PostgreSQL) |
 | `ComfyUI-Shared/workflows/` | JSON workflows for photo generation |
 
 ---
 
-## 10. Key Principles
+## 8. Key Principles
 
-1. **One process:** Brain + all channels + memory + mood — one application. No microservices, no brokers.
-2. **Event-driven:** All modules communicate via Event Bus. No direct calls to each other — only events.
-3. **Clear boundaries:** Each module is a self-contained responsibility. Interaction only through interfaces.
-4. **External services are independent:** LLM, ComfyUI, TTS — separate processes. The brain accesses them directly via HTTP.
-5. **Modules are replaceable:** You can replace Telegram Channel with Discord Channel without changing Brain.
-6. **aw::tpl for async:** Task, ThreadPool, CancellationToken, when_all/when_any — from a separate repository.
-7. **DB TBD:** SQLite by default, but the Memory interface is abstract — can switch to PostgreSQL/pgvector.
-8. **All embeddings via llama.cpp:** No Ollama. Embeddings are generated via llama.cpp `/api/embed`.
-9. **Trigger word:** `smlq_sfw` — for all AI models.
+1. **Event-driven:** all modules communicate via Event Bus. No direct calls between Channels and Brain.
+2. **Clear boundaries:** each module is a self-contained responsibility. Interaction only through interfaces.
+3. **Transport-agnostic:** `InProcessBus` (MVP) → `HTTPBus` (scaling). Same events, different transport. No domain code rewrite.
+4. **External services are independent:** LLM, ComfyUI, TTS — separate processes, accessed via HTTP.
+5. **Modules are replaceable:** Telegram → Discord without changing Brain.
+6. **All embeddings via llama.cpp:** no Ollama.
+7. **Trigger word:** `smlq_sfw`.
 
 ---
 
-## 11. Important Details
+## 9. Important Details
 
-- **Userbot, not API bot:** uses a regular Telegram account (not Bot API). This means:
-  - Can send photos/voice messages like a regular user
-  - Telegram monitors spam — need to simulate human behavior
-  - Requires QR / phone number / 2FA authorization
-- **Local LLM:** all text generation happens on its own server, no external APIs.
-- **ComfyUI:** a separate service; the brain communicates with it via HTTP API.
-- **TTS:** a separate service (planned); the brain will generate voice messages via HTTP API.
-- **Docker profiles:** the LLM server runs either on CPU or on GPU, not simultaneously.
+- **Userbot, not API bot:** uses a regular Telegram account. Can send photos/voice like a real user. Telegram monitors spam — need to simulate human behavior. Requires QR / phone number / 2FA authorization.
+- **Local LLM:** all text generation on own server, no external APIs.
+- **Docker profiles:** LLM server runs on CPU or GPU, not simultaneously.
+
+---
+
+## 10. Open Questions
+
+### Architecture
+
+1. **HTTPBus relay deployment** — relay server runs as a separate container. Should it be part of `docker-compose.yml` or managed externally?
+2. **When to scale?** — what triggers the split from one binary to multiple containers? (timeline, performance, team size?)
+
+### Data
+
+4. **Database choice** — SQLite (simple, single-file) vs PostgreSQL (multi-user, pgvector)? SQLite is fine for MVP, but pgvector may be needed for semantic search at scale.
+5. **Vector index strategy** — llama.cpp embeddings are 4096-dim. SQLite vector module supports this, but Qdrant/pgvector may be faster. Decision needed at MVP 3-4.
+6. **Embedding model** — same Qwen3-VL-8B for generation and embeddings, or a dedicated embedding model (smaller, faster)?
+
+### Telegram
+
+7. **Authorization method** — QR code (convenient for setup), phone SMS, or 2FA? Need to decide implementation path.
+8. **Chat scope** — personal chats only, or also groups? Groups require @mention activation.
+9. **Rate limiting** — Telegram userbot has anti-spam limits. What's the acceptable message rate? How to handle bursts?
+
+### Brain
+
+10. **Memory retention policy** — how long to keep conversation history? Auto-prune old messages? Sliding window vs TTL?
+11. **Mood model granularity** — simple (happy/sad/neutral) vs detailed (Ekman emotions + energy + arousal)? Trade-off: complexity vs character richness.
+12. **Proactive frequency** — how often should the bot initiate contact? Time-based (e.g. every 2-4 hours) or event-based (e.g. after seeing something interesting)?
+13. **Digital twin data source** — where does the bot learn communication style from? Owner's past conversations? A provided text corpus?
+
+### External Services
+
+14. **TTS selection** — which TTS engine? (Coqui, Piper, XTTS, other?) Criteria: quality, speed, language support, self-hosted.
+15. **LLM model lifecycle** — Qwen3-VL-8B is current model. How to handle model updates without downtime?
+
+### Development
+
+16. **CMake configuration style** — `add_subdirectory()` for local deps vs `FetchContent` for remote? Mixed approach for tpl/tobus?
+17. **Testing strategy** — unit tests (Google Test?), integration tests, or both? Where do test files live relative to source?
+18. **CI/CD** — GitHub Actions? What stages: build, test, lint, docker build?

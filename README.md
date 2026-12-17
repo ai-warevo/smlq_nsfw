@@ -1,4 +1,4 @@
-# AI Waifu Pipeline: Identity Genesis & Dataset Generation
+# AI Waifu  Pipeline: Identity Genesis & Dataset Generation
 
 Pipeline for creating a unique character with absolute face identity retention and automated dataset generation for LoRA training.
 
